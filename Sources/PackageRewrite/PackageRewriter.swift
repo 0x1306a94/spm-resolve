@@ -271,10 +271,64 @@ private func stringValue(_ expression: ExprSyntax) -> String? {
 }
 
 private func pathCall(_ relative: String, original: FunctionCallExprSyntax) -> ExprSyntax {
-    var expression = ExprSyntax(stringLiteral: ".package(path: \(swiftLiteral(relative)))")
-    expression.leadingTrivia = original.leadingTrivia
-    expression.trailingTrivia = original.trailingTrivia
-    return expression
+    var kept: [LabeledExprSyntax] = []
+    for argument in original.arguments {
+        switch argument.label?.text {
+        case "url":
+            var updated = argument
+            updated.label = argument.label?.with(\.tokenKind, .identifier("path"))
+            var expression = ExprSyntax(stringLiteral: swiftLiteral(relative))
+            expression.leadingTrivia = argument.expression.leadingTrivia
+            expression.trailingTrivia = argument.expression.trailingTrivia
+            updated.expression = expression
+            kept.append(updated)
+        case "name", "traits":
+            kept.append(argument)
+        default:
+            continue
+        }
+    }
+
+    for index in kept.indices {
+        let isLast = index == kept.count - 1
+        if isLast {
+            if let comma = kept[index].trailingComma {
+                if !comma.trailingTrivia.isEmpty {
+                    kept[index].expression.trailingTrivia += comma.trailingTrivia
+                }
+                kept[index].trailingComma = nil
+            }
+        } else if kept[index].trailingComma == nil {
+            kept[index].trailingComma = .commaToken()
+        }
+    }
+
+    var call = original
+    if kept.count == 1,
+       !hasComment(in: original.leftParen?.trailingTrivia),
+       !hasComment(in: original.rightParen?.leadingTrivia),
+       !hasComment(in: kept[0].leadingTrivia),
+       !hasComment(in: kept[0].trailingTrivia)
+    {
+        call.leftParen = original.leftParen?.with(\.trailingTrivia, [])
+        call.rightParen = original.rightParen?.with(\.leadingTrivia, [])
+        kept[0].leadingTrivia = []
+        kept[0].trailingTrivia = []
+    }
+    call.arguments = LabeledExprListSyntax(kept)
+    return ExprSyntax(call)
+}
+
+private func hasComment(in trivia: Trivia?) -> Bool {
+    guard let trivia else { return false }
+    return trivia.contains { piece in
+        switch piece {
+        case .lineComment, .blockComment, .docLineComment, .docBlockComment:
+            true
+        default:
+            false
+        }
+    }
 }
 
 private func swiftLiteral(_ value: String) -> String {

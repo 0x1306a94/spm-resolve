@@ -256,6 +256,62 @@ import Testing
     #expect(again.edits.isEmpty)
 }
 
+@Test func rewritePreservesTraitsNameAndMultilineFormatting() throws {
+    let fixture = try Fixture()
+    defer { fixture.remove() }
+    try fixture.package(named: "deps/Alpha", source: emptyPackage(name: "Alpha"))
+    try fixture.package(named: "deps/Beta", source: emptyPackage(name: "Beta"))
+    try fixture.package(named: "deps/Gamma", source: emptyPackage(name: "Gamma"))
+    let app = try fixture.package(
+        named: "Packages/App",
+        source: """
+        // swift-tools-version: 6.1
+        import PackageDescription
+        let package = Package(
+            name: "App",
+            dependencies: [
+                .package(url: "https://github.com/example/Alpha.git", from: "1.0.0", traits: ["Logging", .defaults]),
+                .package(
+                    url: "https://github.com/example/Beta.git", // pinned
+                    exact: "2.0.0",
+                    // enable beta feature
+                    traits: [
+                        "Metrics",
+                        .trait(name: "Tracing", condition: .when(traits: ["Debug"])),
+                    ]
+                ),
+                .package(name: "CustomGamma", url: "https://github.com/example/Gamma.git", branch: "main", traits: []),
+            ]
+        )
+
+        """
+    )
+
+    let plan = try PackageRewriter.plan(packageDirectory: app, directoryPrefix: fixture.url.appendingPathComponent("deps"))
+    #expect(plan.missing.isEmpty)
+    let rewritten = try #require(plan.edits.first?.rewritten)
+    #expect(rewritten == """
+        // swift-tools-version: 6.1
+        import PackageDescription
+        let package = Package(
+            name: "App",
+            dependencies: [
+                .package(path: "../../deps/Alpha", traits: ["Logging", .defaults]),
+                .package(
+                    path: "../../deps/Beta", // pinned
+                    // enable beta feature
+                    traits: [
+                        "Metrics",
+                        .trait(name: "Tracing", condition: .when(traits: ["Debug"])),
+                    ]
+                ),
+                .package(name: "CustomGamma", path: "../../deps/Gamma", traits: []),
+            ]
+        )
+
+        """)
+}
+
 private func manifestPath(_ directory: URL) -> String {
     directory.appendingPathComponent("Package.swift").standardizedFileURL.resolvingSymlinksInPath().path
 }
